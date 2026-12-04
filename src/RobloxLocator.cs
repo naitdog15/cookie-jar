@@ -261,11 +261,25 @@ namespace RbxMulti
             {
                 if (a.Version == null) return -1;
                 if (b.Version == null) return 1;
-                int v = a.Version.CompareTo(b.Version);
+                int v = CompareRobloxVersions(a.Version, b.Version);
                 if (v != 0) return v;
             }
             if (a.SourceRank != b.SourceRank) return b.SourceRank - a.SourceRank; // registered beats scan, then HKCU beats HKLM
             return a.WriteUtc.CompareTo(b.WriteUtc);
+        }
+
+        /// <summary>
+        /// Orders Roblox file versions "0.&lt;release&gt;.&lt;patch&gt;.&lt;build&gt;". The fourth part is the
+        /// increasing build number; the third is a patch counter that can be high on an older build
+        /// (0.749.541.7490015 is older than 0.749.0.7491426), so it only breaks ties. Nulls sort lowest.
+        /// </summary>
+        internal static int CompareRobloxVersions(Version a, Version b)
+        {
+            if (a == null || b == null) return a == null ? (b == null ? 0 : -1) : 1;
+            if (a.Major != b.Major) return a.Major.CompareTo(b.Major);
+            if (a.Minor != b.Minor) return a.Minor.CompareTo(b.Minor);
+            if (a.Revision != b.Revision) return a.Revision.CompareTo(b.Revision);
+            return a.Build.CompareTo(b.Build);
         }
 
         internal static Version ReadFileVersion(string path)

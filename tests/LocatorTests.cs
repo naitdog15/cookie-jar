@@ -193,6 +193,26 @@ namespace RbxMulti
                     && RobloxLocator.ParseVersionText("abc") == null);
                 check("locator: truncated 16-bit build numbers would sort wrongly", new Version(0, 747, 0, 377) < v747);
 
+                Version patchedOld = new Version(0, 749, 541, 7490015), liveBuild = new Version(0, 749, 0, 7491426);
+                check("locator: Roblox build number outranks the patch counter",
+                    RobloxLocator.CompareRobloxVersions(liveBuild, patchedOld) > 0
+                    && RobloxLocator.CompareRobloxVersions(patchedOld, liveBuild) < 0
+                    && RobloxLocator.CompareRobloxVersions(new Version(0, 750, 0, 1), liveBuild) > 0
+                    && RobloxLocator.CompareRobloxVersions(new Version(0, 749, 2, 7491426), new Version(0, 749, 1, 7491426)) > 0
+                    && RobloxLocator.CompareRobloxVersions(null, liveBuild) < 0
+                    && RobloxLocator.CompareRobloxVersions(liveBuild, liveBuild) == 0);
+                {
+                    string patchedExe = Player(Path.Combine(root, "patch-counter", "Local", "version-12ec623f6ec74054"), 2026);
+                    string currentExe = Player(Path.Combine(root, "patch-counter", "Program Files", "version-a6be0dc9d0dd480e"), 2026);
+                    Dictionary<string, Version> pv = new Dictionary<string, Version>(StringComparer.OrdinalIgnoreCase);
+                    pv[Path.GetFullPath(patchedExe)] = patchedOld;
+                    pv[Path.GetFullPath(currentExe)] = liveBuild;
+                    Func<string, Version> pvf = delegate(string p) { Version v; return pv.TryGetValue(p, out v) ? v : null; };
+                    check("locator: newer build in Program Files beats per-user copy with a higher patch counter",
+                        string.Equals(RobloxLocator.ResolveCandidates(new string[] { patchedExe }, null, new string[] { currentExe }, null, null, pvf, null),
+                            Path.GetFullPath(currentExe), StringComparison.OrdinalIgnoreCase));
+                }
+
                 check("locator: real reader reads a system file version",
                     RobloxLocator.ReadFileVersion(Path.Combine(Environment.SystemDirectory, "kernel32.dll")) != null
                     && RobloxLocator.ReadFileVersion(typeof(object).Assembly.Location) != null);

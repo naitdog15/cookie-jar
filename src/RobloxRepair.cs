@@ -178,12 +178,12 @@ namespace RbxMulti
 
             PlayerCandidate newest = null;
             foreach (PlayerCandidate c in candidates)
-                if (c != null && c.Version != null && (newest == null || c.Version > newest.Version)) newest = c;
+                if (c != null && c.Version != null && (newest == null || RobloxLocator.CompareRobloxVersions(c.Version, newest.Version) > 0)) newest = c;
             if (newest == null) return audit;
 
             foreach (PlayerCandidate c in candidates)
             {
-                if (c == null || c.Version == null || c.Version >= newest.Version) continue;
+                if (c == null || c.Version == null || RobloxLocator.CompareRobloxVersions(c.Version, newest.Version) >= 0) continue;
                 if (c.Source != "HKCU" && c.Source != "HKLM") continue;
                 audit.Warnings.Add("Outdated Roblox copy: " + c.ExePath + " (" + c.Source + ") is " + c.VersionText
                     + "; newest installed is " + newest.ExePath + " (" + newest.VersionText + ")");

@@ -38,7 +38,7 @@ namespace RbxMulti
             List<PlayerCandidate> all = RobloxLocator.GetLastCandidates();
             foreach (PlayerCandidate c in all) if (string.Equals(c.ExePath, exe, StringComparison.OrdinalIgnoreCase)) chosen = c;
             foreach (PlayerCandidate c in all)
-                if (c.Version != null && (chosen == null || chosen.Version == null || c.Version > chosen.Version) && c != chosen)
+                if (c.Version != null && (chosen == null || chosen.Version == null || RobloxLocator.CompareRobloxVersions(c.Version, chosen.Version) > 0) && c != chosen)
                     newer.Add(c.ExePath + " (" + c.VersionText + ")");
             return newer;
         }
