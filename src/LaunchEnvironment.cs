@@ -30,6 +30,33 @@ namespace RbxMulti
         internal virtual int CloseSingletons(int pid) { return HandleCloser.CloseSingletons(pid); }
         internal virtual string FindPlayerExe() { return RobloxLocator.FindPlayerExe(); }
         internal virtual List<int> GetInstallerPids() { return RobloxProcesses.GetInstallerPids(); }
+        /// <summary>Command lines of running RobloxPlayerInstaller.exe processes. Read-only: never ends a process. Empty on error.</summary>
+        internal virtual List<string> GetInstallerCommandLines()
+        {
+            List<string> lines = new List<string>();
+            try
+            {
+                using (System.Management.ManagementObjectSearcher searcher = new System.Management.ManagementObjectSearcher(
+                    "SELECT CommandLine FROM Win32_Process WHERE Name='RobloxPlayerInstaller.exe'"))
+                using (System.Management.ManagementObjectCollection rows = searcher.Get())
+                {
+                    foreach (System.Management.ManagementBaseObject row in rows)
+                    {
+                        using (row)
+                        {
+                            string line = row["CommandLine"] as string;
+                            if (!string.IsNullOrEmpty(line)) lines.Add(line);
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Return whatever was collected so far.
+            }
+            return lines;
+        }
+        internal virtual string FindPlayerExeForVersion(string versionFolderName) { return RobloxLocator.FindPlayerExeForVersion(versionFolderName); }
         /// <summary>Players from the last locator run whose version is higher than exe's. Empty when none or unknown.</summary>
         internal virtual List<string> NewerPlayersThan(string exe)
         {

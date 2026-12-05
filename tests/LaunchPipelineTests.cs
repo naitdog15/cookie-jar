@@ -38,6 +38,174 @@ namespace RbxMulti
             ProfileStopsOnUpdate(check);
             HandOffWithoutInstaller(check);
             UpdateClosedExistingClient(check);
+            InstallerTargetParsing(check);
+            RetrySucceedsWithInstallerTarget(check);
+            RetryAlsoUpdatesStops(check);
+            InstallerNeverExitsAfterHandOff(check);
+            ProfileContinuesAfterRetry(check);
+            RetryFallsBackToSelectedPlayer(check);
+        }
+
+        private const string TargetInstallerLine = "C:\\Fake PF\\RobloxPlayerInstaller.exe -relaunch version-abc123 -background -channel zmac";
+
+        private static void InstallerTargetParsing(Action<string, bool> check)
+        {
+            string v, c;
+            bool ok = InstanceManager.ParseInstallerTarget("C:\\Users\\x\\AppData\\Local\\Temp\\Roblox\\RobloxPlayerInstaller.exe -relaunch version-12ec623f6ec74054 -background -channel zmaccrashpadkeeprunning", out v, out c);
+            check("installer target parses version and channel", ok && v == "version-12ec623f6ec74054" && c == "zmaccrashpadkeeprunning");
+            ok = InstanceManager.ParseInstallerTarget("\"C:\\Program Files\\Roblox\\RobloxPlayerInstaller.exe\" -relaunch \"version-abc\" -channel production", out v, out c);
+            check("installer target parses a quoted exe path", ok && v == "version-abc" && c == "production");
+            ok = InstanceManager.ParseInstallerTarget(null, out v, out c);
+            check("null installer command line is not a target", !ok && v == null && c == null);
+            ok = InstanceManager.ParseInstallerTarget("", out v, out c);
+            check("empty installer command line is not a target", !ok && v == null && c == null);
+            ok = InstanceManager.ParseInstallerTarget("RobloxPlayerInstaller.exe -background", out v, out c);
+            check("installer without -relaunch is not a target", !ok && v == null && c == null);
+            ok = InstanceManager.ParseInstallerTarget("RobloxPlayerInstaller.exe -relaunch version-abc", out v, out c);
+            check("installer target without -channel has null channel", ok && v == "version-abc" && c == null);
+        }
+
+        private static void RetrySucceedsWithInstallerTarget(Action<string, bool> check)
+        {
+            using (FakeEnvironment environment = new FakeEnvironment())
+            {
+                List<string> logs = new List<string>();
+                InstanceManager manager = new InstanceManager(environment);
+                manager.Log += delegate(string s) { logs.Add(s); };
+                environment.VersionExe = Assembly.GetExecutingAssembly().Location;
+                int ticks = 0;
+                environment.OnStart = delegate
+                {
+                    if (environment.Starts != 1) return;
+                    environment.Pids.Remove(environment.LastPid);
+                    environment.Installers.Add(9000);
+                    environment.InstallerCommandLines.Add(TargetInstallerLine);
+                };
+                environment.OnWait = delegate
+                {
+                    if (environment.Installers.Count > 0 && ++ticks == 4)
+                    {
+                        environment.Installers.Clear();
+                        environment.InstallerCommandLines.Clear();
+                    }
+                };
+                AccountLaunchResult result = manager.LaunchAccount(TestAccount(61), "test", 1, 10, CancellationToken.None);
+                check("retry after a Roblox update hand-off succeeds", result.Outcome == LaunchOutcome.Ok && environment.Starts == 2);
+                check("retry looks up the installer's target build", environment.VersionLookups.Count == 1
+                    && environment.VersionLookups[0] == "version-abc123");
+                check("retry requests a fresh ticket", environment.Tokens.Count == 2);
+                check("installer target and channel are logged", AnyLog(logs, "Roblox installer target: version-abc123 (channel zmac)"));
+                check("retry is logged as experimental", AnyLog(logs, "retrying") && AnyLog(logs, "(experimental)"));
+            }
+        }
+
+        private static void RetryAlsoUpdatesStops(Action<string, bool> check)
+        {
+            using (FakeEnvironment environment = new FakeEnvironment())
+            {
+                int ticks = 0;
+                environment.OnStart = delegate
+                {
+                    environment.Pids.Remove(environment.LastPid);
+                    environment.Installers.Add(9000 + environment.Starts);
+                    environment.InstallerCommandLines.Add(TargetInstallerLine);
+                };
+                environment.OnWait = delegate
+                {
+                    if (environment.Installers.Count > 0 && ++ticks == 4)
+                    {
+                        environment.Installers.Clear();
+                        environment.InstallerCommandLines.Clear();
+                    }
+                };
+                AccountLaunchResult result = new InstanceManager(environment).LaunchAccount(TestAccount(62), "test", 1, 10, CancellationToken.None);
+                check("retry that also updates stops without a third launch", result.Outcome == LaunchOutcome.RobloxUpdating
+                    && environment.Starts == 2);
+                check("retry that also updates says it was already retried", result.Message != null
+                    && result.Message.Contains("already retried once"));
+            }
+        }
+
+        private static void InstallerNeverExitsAfterHandOff(Action<string, bool> check)
+        {
+            using (FakeEnvironment environment = new FakeEnvironment())
+            {
+                List<string> logs = new List<string>();
+                InstanceManager manager = new InstanceManager(environment);
+                manager.Log += delegate(string s) { logs.Add(s); };
+                environment.OnStart = delegate
+                {
+                    environment.Pids.Remove(environment.LastPid);
+                    environment.Installers.Add(9500);
+                    environment.InstallerCommandLines.Add(TargetInstallerLine);
+                };
+                AccountLaunchResult result = manager.LaunchAccount(TestAccount(63), "test", 1, 10, CancellationToken.None);
+                check("installer that never exits after hand-off is not retried", result.Outcome == LaunchOutcome.RobloxUpdating
+                    && environment.Starts == 1 && environment.VersionLookups.Count == 0);
+                check("installer that never exits keeps the out-of-date message and PID", result.Message != null
+                    && result.Message.Contains("out of date") && result.Message.Contains("9500"));
+                check("installer that never exits is logged as not retried", AnyLog(logs, "not retrying"));
+                check("installer that never exits is waited on for the full window", environment.Waits >= 120 * 4);
+            }
+        }
+
+        private static void ProfileContinuesAfterRetry(Action<string, bool> check)
+        {
+            using (FakeEnvironment environment = new FakeEnvironment())
+            {
+                int ticks = 0;
+                environment.OnStart = delegate
+                {
+                    if (environment.Starts != 2) return;
+                    environment.Pids.Remove(environment.LastPid);
+                    environment.Installers.Add(9200);
+                    environment.InstallerCommandLines.Add(TargetInstallerLine);
+                };
+                environment.OnWait = delegate
+                {
+                    if (environment.Installers.Count > 0 && ++ticks == 4)
+                    {
+                        environment.Installers.Clear();
+                        environment.InstallerCommandLines.Clear();
+                    }
+                };
+                string problem;
+                string summary = RunProfile(new InstanceManager(environment),
+                    new List<Account> { TestAccount(71), TestAccount(72), TestAccount(73) }, out problem);
+                check("profile continues after a successful retry", summary.Contains("Done. 3 launched, 0 failed") && environment.Starts == 4);
+            }
+        }
+
+        private static void RetryFallsBackToSelectedPlayer(Action<string, bool> check)
+        {
+            using (FakeEnvironment environment = new FakeEnvironment())
+            {
+                List<string> logs = new List<string>();
+                InstanceManager manager = new InstanceManager(environment);
+                manager.Log += delegate(string s) { logs.Add(s); };
+                environment.VersionExe = null;
+                int ticks = 0;
+                environment.OnStart = delegate
+                {
+                    if (environment.Starts != 1) return;
+                    environment.Pids.Remove(environment.LastPid);
+                    environment.Installers.Add(9300);
+                    environment.InstallerCommandLines.Add(TargetInstallerLine);
+                };
+                environment.OnWait = delegate
+                {
+                    if (environment.Installers.Count > 0 && ++ticks == 4)
+                    {
+                        environment.Installers.Clear();
+                        environment.InstallerCommandLines.Clear();
+                    }
+                };
+                AccountLaunchResult result = manager.LaunchAccount(TestAccount(74), "test", 1, 10, CancellationToken.None);
+                check("retry without a found target build still launches", result.Outcome == LaunchOutcome.Ok && environment.Starts == 2);
+                check("retry without a found target build uses the selected player", environment.StartedExes.Count == 2
+                    && environment.StartedExes[1] == Assembly.GetExecutingAssembly().Location);
+                check("retry without a found target build says so in the log", AnyLog(logs, "the player Cookie Jar selects"));
+            }
         }
 
         private static bool AnyLog(List<string> logs, string part)
@@ -169,6 +337,7 @@ namespace RbxMulti
                 AccountLaunchResult result = manager.LaunchAccount(TestAccount(51), "test", 1, 10, CancellationToken.None);
                 check("an update that closes an existing client is reported as such", result.Outcome == LaunchOutcome.RobloxUpdating
                     && result.Message.Contains("closed the existing client"));
+                check("an update that closes an existing client is not retried", !result.UpdateHandOff && environment.Starts == 1);
             }
         }
 
@@ -386,6 +555,12 @@ namespace RbxMulti
             }
             internal override List<int> GetPids() { return new List<int>(Pids); }
             internal override List<int> GetInstallerPids() { return new List<int>(Installers); }
+            internal readonly List<string> InstallerCommandLines = new List<string>();
+            internal string VersionExe;
+            internal readonly List<string> VersionLookups = new List<string>();
+            internal readonly List<string> StartedExes = new List<string>();
+            internal override List<string> GetInstallerCommandLines() { return new List<string>(InstallerCommandLines); }
+            internal override string FindPlayerExeForVersion(string v) { VersionLookups.Add(v); return VersionExe; }
             internal override List<string> NewerPlayersThan(string exe) { return new List<string>(Newer); }
             internal override HashSet<int> VisiblePids() { return new HashSet<int>(Visible); }
             internal override int EndIdleTrayClients(IEnumerable<int> protectedPids)
@@ -424,6 +599,7 @@ namespace RbxMulti
                 _clients.Add(Process.GetProcessById(process.Id));
                 if (!_ready.WaitOne(5000)) throw new Exception("Simulated player did not start");
                 Starts++;
+                StartedExes.Add(info.FileName);
                 LastPid = process.Id;
                 Pids.Add(LastPid);
                 if (ShowWindows) Visible.Add(LastPid);

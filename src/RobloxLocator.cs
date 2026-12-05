@@ -390,6 +390,63 @@ namespace RbxMulti
             return players;
         }
 
+        /// <summary>Path of RobloxPlayerBeta.exe inside a Versions folder named versionFolderName (for example "version-12ec623f6ec74054") under any standard Versions root, or null. When several roots have it, returns the one with the newest write time.</summary>
+        public static string FindPlayerExeForVersion(string versionFolderName)
+        {
+            try
+            {
+                return FindPlayerExeForVersion(versionFolderName, GetVersionsRoots());
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        internal static string FindPlayerExeForVersion(string versionFolderName, IEnumerable<string> versionsRoots)
+        {
+            try
+            {
+                if (!IsVersionFolderName(versionFolderName) || versionsRoots == null) return null;
+                string best = null;
+                DateTime bestWrite = DateTime.MinValue;
+                foreach (string root in versionsRoots)
+                {
+                    if (string.IsNullOrEmpty(root)) continue;
+                    string candidate = Path.Combine(root, versionFolderName, PlayerExeName);
+                    if (!File.Exists(candidate)) continue;
+                    DateTime write = File.GetLastWriteTimeUtc(candidate);
+                    if (best == null || write > bestWrite)
+                    {
+                        best = candidate;
+                        bestWrite = write;
+                    }
+                }
+                return best == null ? null : Path.GetFullPath(best);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>True for "version-" followed by 1 to 32 hex digits only. Rejects separators and "..".</summary>
+        private static bool IsVersionFolderName(string name)
+        {
+            const string prefix = "version-";
+            if (string.IsNullOrEmpty(name) || !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            string hex = name.Substring(prefix.Length);
+            if (hex.Length < 1 || hex.Length > 32) return false;
+            foreach (char ch in hex)
+            {
+                bool digit = ch >= '0' && ch <= '9';
+                bool lower = ch >= 'a' && ch <= 'f';
+                bool upper = ch >= 'A' && ch <= 'F';
+                if (!digit && !lower && !upper) return false;
+            }
+            return true;
+        }
+
         private static List<string> ReadRegisteredCommands(RegistryHive hive)
         {
             List<string> commands = new List<string>();

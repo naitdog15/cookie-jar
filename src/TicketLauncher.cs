@@ -271,6 +271,8 @@ namespace RbxMulti
         public LaunchOutcome Outcome;
         public string Message;
         public bool TokenExpired;
+        public bool UpdateHandOff;   // a new RobloxPlayerInstaller appeared and no existing client closed
+        public string PlayerExe;     // the exe this attempt started, null if it never got that far
     }
 
     /// <summary>Launches a profile's accounts one after another on a background thread.</summary>

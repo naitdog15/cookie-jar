@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Threading;
@@ -52,6 +53,45 @@ namespace RbxMulti
                 + " is still running). Wait for it to finish or end it in Task Manager, then start the profile again.";
         }
 
+        /// <summary>Reads "-relaunch version-XXXX" and "-channel NAME" from a RobloxPlayerInstaller command line. True when a version-* name was found. channel is null when absent.</summary>
+        internal static bool ParseInstallerTarget(string commandLine, out string versionName, out string channel)
+        {
+            versionName = null;
+            channel = null;
+            if (string.IsNullOrEmpty(commandLine)) return false;
+            string[] tokens = commandLine.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                string token = tokens[i].Trim('"');
+                if (string.Equals(token, "-relaunch", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Length)
+                {
+                    string next = tokens[i + 1].Trim('"');
+                    if (IsVersionFolderToken(next)) versionName = next;
+                }
+                else if (string.Equals(token, "-channel", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Length)
+                {
+                    string next = tokens[i + 1].Trim('"');
+                    if (next.Length > 0 && next[0] != '-') channel = next;
+                }
+            }
+            return versionName != null;
+        }
+
+        /// <summary>"version-" (case-insensitive) followed by 1 to 32 hex digits.</summary>
+        private static bool IsVersionFolderToken(string token)
+        {
+            const string prefix = "version-";
+            if (string.IsNullOrEmpty(token) || !token.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            string hex = token.Substring(prefix.Length);
+            if (hex.Length < 1 || hex.Length > 32) return false;
+            foreach (char ch in hex)
+            {
+                bool hexDigit = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                if (!hexDigit) return false;
+            }
+            return true;
+        }
+
         public bool IsRobloxInstallerRunning(out List<int> pids) { pids = SafeInstallers(); return pids.Count > 0; }
 
         private List<int> SafeInstallers()
@@ -84,13 +124,51 @@ namespace RbxMulti
             return true;
         }
 
+        /// <summary>Waits for a hand-off installer to exit on its own. Never ends it. On false, remaining holds the PIDs still running.</summary>
+        private bool WaitForUpdateToFinish(CancellationToken ct, ref string versionName, ref string channel, out List<int> remaining)
+        {
+            remaining = SafeInstallers();
+            ReadInstallerTarget(ref versionName, ref channel);
+            if (remaining.Count == 0) return true;
+            LogMessage("Waiting for the Roblox update to finish (RobloxPlayerInstaller PID " + JoinPids(remaining) + "); Cookie Jar never ends the installer");
+            DateTime until = _launch.UtcNow.AddSeconds(InstallerWaitSeconds);
+            while (remaining.Count > 0)
+            {
+                if (ct.IsCancellationRequested || _launch.UtcNow >= until) return false;
+                _launch.Wait(ct);
+                ReadInstallerTarget(ref versionName, ref channel);
+                remaining = SafeInstallers();
+            }
+            return true;
+        }
+
+        /// <summary>Reads the installer command lines (read-only) and keeps the last -relaunch version and -channel seen.</summary>
+        private void ReadInstallerTarget(ref string versionName, ref string channel)
+        {
+            List<string> lines = null;
+            try { lines = _launch.GetInstallerCommandLines(); } catch (Exception) { }
+            if (lines == null) return;
+            foreach (string line in lines)
+            {
+                string v, c;
+                if (!ParseInstallerTarget(line, out v, out c)) continue;
+                bool firstSeen = versionName == null;
+                versionName = v;
+                if (c != null) channel = c;
+                if (firstSeen)
+                {
+                    LogMessage("Roblox installer target: " + versionName + (channel != null ? " (channel " + channel + ")" : ""));
+                }
+            }
+        }
+
         private string UpdateStartedMessage(string exe)
         {
             List<string> newer = null;
             try { newer = _launch.NewerPlayersThan(exe); } catch (Exception) { }
             string tail = (newer != null && newer.Count > 0) ? " Newer installs found: " + string.Join("; ", newer.ToArray()) + "."
                 : " No newer Roblox install was found on this PC, so Roblox has to download the update.";
-            return "Roblox started an update instead of the game: the player Cookie Jar used (" + exe + ") is out of date. "
+            return "Roblox started an update instead of the game: the player Cookie Jar used (" + exe + ") is out of date for the Roblox channel this account was given. "
                 + "Let the Roblox installer finish (do not launch again until it closes), then start the profile again." + tail;
         }
 
@@ -229,8 +307,41 @@ namespace RbxMulti
         /// <summary>
         /// Launches one stored account straight into the installed player using its own ticket.
         /// Tracks the exact player immediately; waits for a stable window before reporting success.
+        /// EXPERIMENT: when the launch hands off to RobloxPlayerInstaller, waits for that installer to exit
+        /// (never ends it) and retries the same account exactly once with the build the installer named.
         /// </summary>
         public AccountLaunchResult LaunchAccount(Account account, string profileName, long placeId, int timeoutSeconds, CancellationToken ct, bool mayClearCache = true)
+        {
+            AccountLaunchResult first = LaunchAccountOnce(account, profileName, placeId, timeoutSeconds, ct, mayClearCache, null);
+            if (first.Outcome != LaunchOutcome.RobloxUpdating || !first.UpdateHandOff || ct.IsCancellationRequested) return first;
+
+            string versionName = null, channel = null;
+            List<int> remaining;
+            if (!WaitForUpdateToFinish(ct, ref versionName, ref channel, out remaining))
+            {
+                if (ct.IsCancellationRequested) { first.Outcome = LaunchOutcome.Cancelled; return first; }
+                LogMessage("Roblox update still running after " + InstallerWaitSeconds + "s (PID " + JoinPids(remaining) + "); not retrying");
+                first.Message = first.Message + " " + InstallerRunningMessage(remaining);
+                return first;
+            }
+
+            string retryExe = null;
+            if (versionName != null)
+            {
+                try { retryExe = _launch.FindPlayerExeForVersion(versionName); } catch (Exception) { retryExe = null; }
+            }
+            LogMessage("Roblox update finished (target " + (versionName ?? "unknown") + ", channel " + (channel ?? "unknown") + "); retrying " + account.Username + " once with " + (retryExe ?? "the player Cookie Jar selects") + " (experimental)");
+
+            AccountLaunchResult second = LaunchAccountOnce(account, profileName, placeId, timeoutSeconds, ct, false, retryExe);
+            LogMessage("Retry after Roblox update for " + account.Username + ": " + second.Outcome + (second.PlayerExe != null ? " using " + second.PlayerExe : ""));
+            if (second.Outcome == LaunchOutcome.RobloxUpdating && second.UpdateHandOff)
+            {
+                second.Message = second.Message + " Cookie Jar already retried once after the previous Roblox update, so the profile was stopped.";
+            }
+            return second;
+        }
+
+        private AccountLaunchResult LaunchAccountOnce(Account account, string profileName, long placeId, int timeoutSeconds, CancellationToken ct, bool mayClearCache, string exeOverride)
         {
             AccountLaunchResult result = new AccountLaunchResult();
             lock (_launchLock)
@@ -267,13 +378,16 @@ namespace RbxMulti
                     }
 
                     RobloxLocator.InvalidateCache();
-                    string playerExe = _launch.FindPlayerExe();
+                    string playerExe = null;
+                    if (!string.IsNullOrEmpty(exeOverride) && File.Exists(exeOverride)) playerExe = exeOverride;
+                    if (string.IsNullOrEmpty(playerExe)) playerExe = _launch.FindPlayerExe();
                     if (string.IsNullOrEmpty(playerExe))
                     {
                         result.Outcome = LaunchOutcome.StartFailed;
                         result.Message = "RobloxPlayerBeta.exe was not found. Install or update Roblox, then retry.";
                         return result;
                     }
+                    result.PlayerExe = playerExe;
                     LogMessage("Using Roblox player " + playerExe);
                     if (mayClearCache && _launch.GetPids().Count == 0)
                     {
@@ -376,8 +490,8 @@ namespace RbxMulti
                         }
                         if (newInstaller != 0)
                         {
-                            LogMessage("Roblox PID " + pid + " started an update (RobloxPlayerInstaller PID " + newInstaller + "); the selected player " + playerExe + " is outdated");
-                            result.Outcome = LaunchOutcome.RobloxUpdating; result.Message = UpdateStartedMessage(playerExe); return result;
+                            LogMessage("Roblox PID " + pid + " started an update (RobloxPlayerInstaller PID " + newInstaller + "); Roblox wants a different build than the selected player " + playerExe);
+                            result.Outcome = LaunchOutcome.RobloxUpdating; result.Message = UpdateStartedMessage(playerExe); result.UpdateHandOff = true; return result;
                         }
                         if (StarterGone(starter, pid, current))
                         {

@@ -213,6 +213,26 @@ namespace RbxMulti
                             Path.GetFullPath(currentExe), StringComparison.OrdinalIgnoreCase));
                 }
 
+                {
+                    string[] vroots = new string[] { Path.Combine(root, "find-a", "Versions"), Path.Combine(root, "find-b", "Versions") };
+                    Player(Path.Combine(vroots[0], "version-12ec623f6ec74054"), 2024);
+                    string newerVersionExe = Player(Path.Combine(vroots[1], "version-12ec623f6ec74054"), 2026);
+                    check("locator: version folder in two roots returns the newest write time",
+                        string.Equals(RobloxLocator.FindPlayerExeForVersion("version-12ec623f6ec74054", vroots),
+                            Path.GetFullPath(newerVersionExe), StringComparison.OrdinalIgnoreCase));
+                    check("locator: missing version folder returns null",
+                        RobloxLocator.FindPlayerExeForVersion("version-deadbeef", vroots) == null);
+                    Directory.CreateDirectory(Path.Combine(vroots[0], "version-0badf00d"));
+                    check("locator: version folder without RobloxPlayerBeta.exe returns null",
+                        RobloxLocator.FindPlayerExeForVersion("version-0badf00d", vroots) == null);
+                    check("locator: traversal and malformed version names return null",
+                        RobloxLocator.FindPlayerExeForVersion("version-..\\x", vroots) == null
+                        && RobloxLocator.FindPlayerExeForVersion("..", vroots) == null
+                        && RobloxLocator.FindPlayerExeForVersion("version-", vroots) == null
+                        && RobloxLocator.FindPlayerExeForVersion("version-zz!", vroots) == null
+                        && RobloxLocator.FindPlayerExeForVersion(null, vroots) == null);
+                }
+
                 check("locator: real reader reads a system file version",
                     RobloxLocator.ReadFileVersion(Path.Combine(Environment.SystemDirectory, "kernel32.dll")) != null
                     && RobloxLocator.ReadFileVersion(typeof(object).Assembly.Location) != null);
