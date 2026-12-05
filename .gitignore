@@ -22,3 +22,5 @@ diag*/
 Thumbs.db
 .claude/settings.local.json
 bin_dev_check/
+# Local Roblox change reports written by Cookie Jar on this PC only (never committed)
+diagnostics/

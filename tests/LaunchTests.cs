@@ -45,6 +45,7 @@ namespace RbxMulti
                 RobloxRepairTests.Run(Check);
                 RobloxHealthTests.Run(Check);
                 PlayButtonTests.Run(Check);
+                DiagnosticsReportTests.Run(Check);
                 Console.WriteLine(_passed + " launch checks passed; no real clients or input used.");
                 return 0;
             }

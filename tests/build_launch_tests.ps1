@@ -14,6 +14,7 @@ $files += Join-Path $PSScriptRoot 'LaunchPipelineTests.cs'
 $files += Join-Path $PSScriptRoot 'RobloxRepairTests.cs'
 $files += Join-Path $PSScriptRoot 'RobloxHealthTests.cs'
 $files += Join-Path $PSScriptRoot 'PlayButtonTests.cs'
+$files += Join-Path $PSScriptRoot 'DiagnosticsReportTests.cs'
 $compilerArgs = @('/nologo', '/target:exe', '/platform:x64', '/langversion:5', '/main:RbxMulti.LaunchTests', "/out:$out",
     "/r:$wpf/PresentationFramework.dll", "/r:$wpf/PresentationCore.dll", "/r:$wpf/WindowsBase.dll",
     '/r:System.Xaml.dll', '/r:System.Management.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',

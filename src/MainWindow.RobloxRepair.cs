@@ -77,6 +77,92 @@ namespace RbxMulti
             try { notice = _robloxHealth.Evaluate(obs); } catch (Exception) { notice = null; }
             if (notice == null) return;
             ShowHealthNotice(notice);
+            QueueRobloxChangeReport(notice, obs);
+        }
+
+        private void QueueRobloxChangeReport(RobloxHealthNotice notice, LaunchObservation obs)
+        {
+            if (_exiting || notice == null || obs == null) return;
+
+            RobloxChangeInputs inputs = new RobloxChangeInputs();
+            inputs.Kind = notice.Kind;
+            inputs.NoticeLevel = notice.Level;
+            inputs.NoticeText = notice.Text;
+            inputs.BuildKey = notice.BuildKey;
+            inputs.PreviousBuildKey = notice.PreviousBuildKey;
+            inputs.Outcome = obs.Outcome;
+            inputs.SingletonClosed = obs.SingletonClosed;
+            inputs.ClosedCount = obs.ClosedCount;
+            inputs.OtherClientsRunning = obs.OtherClientsRunning;
+            inputs.InstallerHandOff = obs.InstallerHandOff;
+            inputs.LostExistingClient = obs.LostExistingPid != 0;
+            inputs.NamedObjectsSeen = obs.NamedObjectsSeen == null ? new List<string>() : new List<string>(obs.NamedObjectsSeen);
+            try
+            {
+                inputs.PlayerExeFolderName = string.IsNullOrEmpty(obs.PlayerExe) ? null : Path.GetFileName(Path.GetDirectoryName(obs.PlayerExe));
+            }
+            catch (Exception) { inputs.PlayerExeFolderName = null; }
+            inputs.AppVersion = AppVersion.Display;
+            inputs.NowLocal = DateTime.Now;
+
+            string noticeText = notice.Text;
+            string level = notice.Level;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                RobloxChangeWriteResult result = null;
+                try
+                {
+                    inputs.SensitiveNames = GatherReportSensitiveNames();
+                    inputs.Installer = RobloxChangeReport.ReadNewestInstallerLog(RobloxChangeReport.DefaultRobloxLogsFolder(), DateTime.UtcNow.AddHours(-2));
+                    try { inputs.LauncherLogText = LauncherLog.ReadRecent(); }
+                    catch (Exception) { inputs.LauncherLogText = null; }
+                    result = RobloxChangeReport.TryWrite(inputs, RobloxChangeReport.DefaultStartDir(), RobloxChangeReport.DefaultStoredRepoPath(), new FileRobloxHealthStore(RobloxChangeReport.DefaultDedupePath()));
+                }
+                catch (Exception ex)
+                {
+                    result = new RobloxChangeWriteResult { Error = ex.GetType().Name };
+                }
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (_exiting || result == null) return;
+                        if (result.Written)
+                        {
+                            AppendLog("Local diagnostics report saved: " + result.RelativePath + " (this PC only; not uploaded or committed)");
+                            if (!string.IsNullOrEmpty(_healthText) && _healthText.StartsWith(noticeText, StringComparison.Ordinal) && _healthPanel.Visibility == Visibility.Visible)
+                                AppendHealthNote(level, "A local diagnostics report was saved to " + result.RelativePath + ".");
+                        }
+                        else if (!string.IsNullOrEmpty(result.Error))
+                        {
+                            AppendLog("Local diagnostics report not saved: " + result.Error);
+                        }
+                    }));
+                }
+                catch (Exception) { }
+            });
+        }
+
+        private static List<string> GatherReportSensitiveNames()
+        {
+            List<string> list = new List<string>();
+            try
+            {
+                foreach (Account a in AccountStore.GetAccounts())
+                {
+                    if (!string.IsNullOrEmpty(a.Username)) list.Add(a.Username);
+                    if (!string.IsNullOrEmpty(a.Label)) list.Add(a.Label);
+                    if (a.UserId > 0) list.Add(a.UserId.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                if (!string.IsNullOrEmpty(Environment.UserName)) list.Add(Environment.UserName);
+                if (!string.IsNullOrEmpty(Environment.MachineName)) list.Add(Environment.MachineName);
+            }
+            catch (Exception) { }
+            return list;
         }
 
         private void ShowHealthNotice(RobloxHealthNotice notice)
