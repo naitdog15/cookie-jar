@@ -21,3 +21,4 @@ diag*/
 *.user
 Thumbs.db
 .claude/settings.local.json
+bin_dev_check/

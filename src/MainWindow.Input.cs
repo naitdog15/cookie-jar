@@ -56,10 +56,12 @@ namespace RbxMulti
             KeepAlive.Log += AppendLogSafe;
             ApplyKeepAliveConfig();
             KeepAlive.Start();
+            InitAutoPlay();
         }
 
         private void DisposeInput()
         {
+            DisposeAutoPlay();
             if (KeepAlive != null)
             {
                 KeepAlive.Log -= AppendLogSafe;
@@ -78,6 +80,10 @@ namespace RbxMulti
             if (key == "keepsessions")
             {
                 _ksOn = !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (key == "autoplay")
+            {
+                _autoPlayOn = !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
             }
             else if (key == "keepmin")
             {
@@ -125,6 +131,7 @@ namespace RbxMulti
             return new string[]
             {
                 "keepsessions=" + (_ksOn ? "true" : "false"),
+                "autoplay=" + (_autoPlayOn ? "true" : "false"),
                 "keepmin=" + _ksMinutes.ToString(CultureInfo.InvariantCulture),
                 "keepkey=" + (_ksKey ? "true" : "false"),
                 "pausehospital=" + AntiIdleClicker.PauseWhileHospitalSetting(_pauseHospital),
@@ -310,6 +317,7 @@ namespace RbxMulti
             if (_declineTradesCheck != null) { _declineTradesCheck.Foreground = Theme.Text; }
             if (_declineInvitesCheck != null) { _declineInvitesCheck.Foreground = Theme.Text; }
             if (_ksCheck != null) { _ksCheck.Foreground = Theme.Text; }
+            ApplyAutoPlayTheme();
             if (_ksKeyCheck != null) { _ksKeyCheck.Foreground = Theme.Text; }
             if (_pauseHospitalCheck != null) { _pauseHospitalCheck.Foreground = Theme.Text; }
             if (_listWaitBox != null) { _listWaitBox.Foreground = Theme.Text; _listWaitBox.Background = Theme.SurfaceAlt; _listWaitBox.BorderBrush = Theme.Border; }

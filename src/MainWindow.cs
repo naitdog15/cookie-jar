@@ -36,7 +36,7 @@
 // Theme: every brush used here is re-read from Theme on Theme.Changed (text, log, bars, cards, Advanced rows).
 // OnThemeChanged is wrapped in try/catch so toggling never shows an error dialog.
 // Persisted settings: minibar.settings next to Games.SettingsPath (key=value, UTF-8):
-//     keepalive=true|false   minibar=true|false
+//     keepalive=true|false   minibar=true|false   autoplay=true|false (default true; Adopt Me title-screen Play)
 // -------------------------------------------------------------------
 
 using System;
@@ -739,6 +739,7 @@ namespace RbxMulti
             _autoRamStatus = Track(UiUtil.Label("Waiting for hardware detection", 12, false, Theme.TextMuted), true);
             _autoRamStatus.TextWrapping = TextWrapping.Wrap;
             body.Children.Add(_autoRamStatus);
+            body.Children.Add(BuildAutoPlaySetting());
 
             _overrideLimitCheck = MakeCheck("Override hardware instance limit (this app session only)");
             _overrideLimitCheck.ToolTip = "Allows additional sessions beyond the hardware limit after an explicit warning for each launch. Low-memory protection remains active. Resets when Cookie Jar exits.";
