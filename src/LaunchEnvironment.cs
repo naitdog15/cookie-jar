@@ -76,6 +76,10 @@ namespace RbxMulti
         }
         internal virtual Process StartPlayer(ProcessStartInfo info) { return Process.Start(info); }
         internal virtual bool HasWindow(int pid) { return WindowManager.FindWindowForPid(pid, 0) != IntPtr.Zero; }
+        /// <summary>Version folder name plus file version of a player exe, e.g. "version-abc123 (0.650.0.6500712)". "unknown" when exe is null or empty. Never throws.</summary>
+        internal virtual string DescribePlayerBuild(string exe) { return RobloxHealthMonitor.DescribeBuild(exe); }
+        /// <summary>Read-only names of Event/Mutant/Semaphore objects held by pid (diagnostics only).</summary>
+        internal virtual List<string> ListNamedSyncObjects(int pid) { return HandleCloser.ListNamedSyncObjects(pid, 40); }
         internal virtual DateTime UtcNow { get { return DateTime.UtcNow; } }
         internal virtual void Wait(CancellationToken ct) { ct.WaitHandle.WaitOne(250); }
     }

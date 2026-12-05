@@ -43,6 +43,7 @@ namespace RbxMulti
                 LocatorTests.Run(Check);
                 LaunchPipelineTests.Run(Check);
                 RobloxRepairTests.Run(Check);
+                RobloxHealthTests.Run(Check);
                 Console.WriteLine(_passed + " launch checks passed; no real clients or input used.");
                 return 0;
             }

@@ -21,9 +21,16 @@ namespace RbxMulti
         private bool _robloxAuditFailLogged;
         private DateTime _lastRobloxAuditUtc = DateTime.MinValue;
         private string _lastRobloxAuditText;
+        private RobloxHealthMonitor _robloxHealth;
+        private StackPanel _healthPanel;
+        private InfoBanner _healthBanner;
+        private Button _updateCookieJarButton;
+        private Button _dismissHealthButton;
+        private string _healthText;
 
         private UIElement BuildRobloxNotice()
         {
+            StackPanel outer = new StackPanel();
             _robloxNoticePanel = new StackPanel();
             _robloxNoticePanel.Visibility = Visibility.Collapsed;
             _robloxNoticePanel.Margin = new Thickness(0, 8, 0, 0);
@@ -35,12 +42,62 @@ namespace RbxMulti
             _robloxRepairButton.Visibility = Visibility.Collapsed;
             _robloxRepairButton.Click += OnRemoveOutdatedRobloxClick;
             _robloxNoticePanel.Children.Add(_robloxRepairButton);
+            outer.Children.Add(_robloxNoticePanel);
+
+            _healthPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
+            _healthBanner = new InfoBanner();
+            _healthPanel.Children.Add(_healthBanner);
+            StackPanel healthButtons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+            _updateCookieJarButton = PillButton.Create("Update Cookie Jar", PillStyle.Primary);
+            _updateCookieJarButton.Visibility = Visibility.Collapsed;
+            _updateCookieJarButton.Click += OnUpdateCookieJarFromNotice;
+            _dismissHealthButton = PillButton.Create("Dismiss", PillStyle.Secondary);
+            _dismissHealthButton.Margin = new Thickness(8, 0, 0, 0);
+            _dismissHealthButton.Click += delegate { _healthPanel.Visibility = Visibility.Collapsed; };
+            healthButtons.Children.Add(_updateCookieJarButton);
+            healthButtons.Children.Add(_dismissHealthButton);
+            _healthPanel.Children.Add(healthButtons);
+            outer.Children.Add(_healthPanel);
+
             Activated += delegate
             {
                 if ((DateTime.UtcNow - _lastRobloxAuditUtc).TotalSeconds >= 30) RefreshRobloxNotice("window activated");
             };
-            return _robloxNoticePanel;
+
+            try { _robloxHealth = new RobloxHealthMonitor(new FileRobloxHealthStore(RobloxHealthMonitor.DefaultStorePath())); }
+            catch (Exception) { _robloxHealth = null; }
+            if (_manager != null) _manager.Observed += OnLaunchObserved;
+            return outer;
         }
+
+        private void OnLaunchObserved(LaunchObservation obs)
+        {
+            if (_exiting || _robloxHealth == null || obs == null) return;
+            RobloxHealthNotice notice = null;
+            try { notice = _robloxHealth.Evaluate(obs); } catch (Exception) { notice = null; }
+            if (notice == null) return;
+            ShowHealthNotice(notice);
+        }
+
+        private void ShowHealthNotice(RobloxHealthNotice notice)
+        {
+            _healthText = notice.Text;
+            _healthBanner.Show(notice.Level, _healthText);
+            _healthPanel.Visibility = Visibility.Visible;
+            _updateCookieJarButton.Visibility = Visibility.Collapsed;
+            AppendLog("Roblox check: " + notice.Text);
+            if (notice.SuggestAppUpdateCheck) MaybeCheckForCookieJarFix(notice.BuildKey, notice.Level);
+        }
+
+        private void AppendHealthNote(string level, string extra)
+        {
+            if (string.IsNullOrEmpty(_healthText)) return;
+            _healthText = _healthText + " " + extra;
+            _healthBanner.Show(level, _healthText);
+            _healthPanel.Visibility = Visibility.Visible;
+        }
+
+        private void OnUpdateCookieJarFromNotice(object sender, RoutedEventArgs e) { OnCheckUpdates(sender, e); }
 
         /// <summary>Non-blocking: audits on the thread pool, then updates the notice on the UI thread. Requests made while busy are queued.</summary>
         private void RefreshRobloxNotice(string reason)

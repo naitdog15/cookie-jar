@@ -431,6 +431,121 @@ namespace RbxMulti
         }
 
         /// <summary>
+        /// Read-only diagnostics: lists the names of Event, Mutant and Semaphore objects held by a
+        /// process, sorted case-insensitively, deduplicated and capped at max. Handles are duplicated
+        /// into this process only to read their names. Nothing is closed in the target process.
+        /// Never throws; returns an empty list on any failure.
+        /// </summary>
+        internal static List<string> ListNamedSyncObjects(int pid, int max)
+        {
+            List<string> names = new List<string>();
+            if (IntPtr.Size != 8 || pid <= 0 || max <= 0) return names;
+            IntPtr sourceProcess = IntPtr.Zero;
+            try
+            {
+                sourceProcess = OpenTargetProcess(pid);
+                if (sourceProcess == IntPtr.Zero) return names;
+
+                List<IntPtr> candidates = ReadHandleValuesForProcess(pid);
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (IntPtr candidate in candidates)
+                {
+                    string name = TryReadSyncObjectName(sourceProcess, candidate);
+                    if (string.IsNullOrEmpty(name)) continue;
+                    int slash = name.LastIndexOf('\\');
+                    if (slash >= 0) name = name.Substring(slash + 1);
+                    if (name.Length == 0) continue;
+                    if (!seen.Add(name)) continue;
+                    names.Add(name);
+                    if (names.Count >= max) break;
+                }
+            }
+            catch
+            {
+                // Diagnostics only
+            }
+            finally
+            {
+                if (sourceProcess != IntPtr.Zero)
+                {
+                    try
+                    {
+                        CloseHandle(sourceProcess);
+                    }
+                    catch
+                    {
+                        // Ignore
+                    }
+                }
+            }
+
+            try
+            {
+                names.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                // Ignore
+            }
+            return names;
+        }
+
+        /// <summary>
+        /// Same duplicate, type check and timed name query as IsSingletonHandle, but returns the object
+        /// name (or null) instead of matching it. A timed-out query leaks the duplicate on purpose.
+        /// </summary>
+        private static string TryReadSyncObjectName(IntPtr sourceProcess, IntPtr sourceHandle)
+        {
+            IntPtr dup = IntPtr.Zero;
+            bool leak = false;
+            string result = null;
+
+            try
+            {
+                if (!DuplicateHandle(sourceProcess, sourceHandle, GetCurrentProcess(), out dup, 0, false, DUPLICATE_SAME_ACCESS))
+                {
+                    dup = IntPtr.Zero;
+                    return null;
+                }
+
+                string typeName;
+                if (TryQueryUnicodeString(dup, OBJECT_TYPE_INFORMATION_CLASS, out typeName) && IsNameQueryableType(typeName))
+                {
+                    bool timedOut;
+                    string objectName = QueryNameWithTimeout(dup, out timedOut);
+                    if (timedOut)
+                    {
+                        leak = true;
+                    }
+                    else
+                    {
+                        result = objectName;
+                    }
+                }
+            }
+            catch
+            {
+                result = null;
+            }
+            finally
+            {
+                if (dup != IntPtr.Zero && !leak)
+                {
+                    try
+                    {
+                        CloseHandle(dup);
+                    }
+                    catch
+                    {
+                        // Ignore
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// Duplicates a source-process handle into this process, checks its object type (only
         /// Event, Mutant and Semaphore are name-queried), and checks the name. The duplicate is
         /// always closed unless a name query timed out, in which case it is leaked on purpose

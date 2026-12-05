@@ -22,6 +22,9 @@ namespace RbxMulti
         public ObservableCollection<RobloxInstance> Instances { get; private set; }
         public event Action<string> Log;
 
+        /// <summary>Raised on the UI thread once per LaunchAccount attempt. Internal: payload is internal.</summary>
+        internal event Action<LaunchObservation> Observed;
+
         public InstanceManager()
             : this(new LaunchEnvironment())
         {
@@ -312,7 +315,9 @@ namespace RbxMulti
         /// </summary>
         public AccountLaunchResult LaunchAccount(Account account, string profileName, long placeId, int timeoutSeconds, CancellationToken ct, bool mayClearCache = true)
         {
-            AccountLaunchResult first = LaunchAccountOnce(account, profileName, placeId, timeoutSeconds, ct, mayClearCache, null);
+            LaunchObservation obs1 = new LaunchObservation();
+            AccountLaunchResult first = LaunchAccountOnce(account, profileName, placeId, timeoutSeconds, ct, mayClearCache, null, obs1);
+            ReportObservation(obs1, first);
             if (first.Outcome != LaunchOutcome.RobloxUpdating || !first.UpdateHandOff || ct.IsCancellationRequested) return first;
 
             string versionName = null, channel = null;
@@ -332,7 +337,9 @@ namespace RbxMulti
             }
             LogMessage("Roblox update finished (target " + (versionName ?? "unknown") + ", channel " + (channel ?? "unknown") + "); retrying " + account.Username + " once with " + (retryExe ?? "the player Cookie Jar selects") + " (experimental)");
 
-            AccountLaunchResult second = LaunchAccountOnce(account, profileName, placeId, timeoutSeconds, ct, false, retryExe);
+            LaunchObservation obs2 = new LaunchObservation();
+            AccountLaunchResult second = LaunchAccountOnce(account, profileName, placeId, timeoutSeconds, ct, false, retryExe, obs2);
+            ReportObservation(obs2, second);
             LogMessage("Retry after Roblox update for " + account.Username + ": " + second.Outcome + (second.PlayerExe != null ? " using " + second.PlayerExe : ""));
             if (second.Outcome == LaunchOutcome.RobloxUpdating && second.UpdateHandOff)
             {
@@ -341,7 +348,7 @@ namespace RbxMulti
             return second;
         }
 
-        private AccountLaunchResult LaunchAccountOnce(Account account, string profileName, long placeId, int timeoutSeconds, CancellationToken ct, bool mayClearCache, string exeOverride)
+        private AccountLaunchResult LaunchAccountOnce(Account account, string profileName, long placeId, int timeoutSeconds, CancellationToken ct, bool mayClearCache, string exeOverride, LaunchObservation obs)
         {
             AccountLaunchResult result = new AccountLaunchResult();
             lock (_launchLock)
@@ -368,6 +375,7 @@ namespace RbxMulti
                     }
                     HashSet<int> known = new HashSet<int>(_launch.GetPids());
                     protectedPids.RemoveAll(delegate(int existing) { return !known.Contains(existing); });
+                    obs.OtherClientsRunning = protectedPids.Count;
 
                     string guardError;
                     if (!PrepareMultiInstance(out guardError))
@@ -384,10 +392,14 @@ namespace RbxMulti
                     if (string.IsNullOrEmpty(playerExe))
                     {
                         result.Outcome = LaunchOutcome.StartFailed;
-                        result.Message = "RobloxPlayerBeta.exe was not found. Install or update Roblox, then retry.";
+                        result.Message = "RobloxPlayerBeta.exe was not found. Install or update Roblox, then retry."
+                            + " Roblox may have moved or be part-way through an update: open Roblox once from the website so it finishes installing, then retry.";
+                        obs.PlayerMissing = true;
                         return result;
                     }
                     result.PlayerExe = playerExe;
+                    obs.PlayerExe = playerExe;
+                    obs.BuildKey = SafeDescribeBuild(playerExe);
                     LogMessage("Using Roblox player " + playerExe);
                     if (mayClearCache && _launch.GetPids().Count == 0)
                     {
@@ -440,6 +452,7 @@ namespace RbxMulti
                     lock (_syncLock) { _accountPids[account.Id] = starter.Id; }
 
                     int pid = starter.Id;
+                    obs.NewClientPid = pid;
                     DateTime started = _launch.UtcNow;
                     DateTime deadline = started.AddSeconds(timeoutSeconds);
                     DateTime visibleSince = DateTime.MinValue;
@@ -455,6 +468,8 @@ namespace RbxMulti
                             if (closedNow > 0)
                             {
                                 singletonClosed = true;
+                                obs.SingletonClosed = true;
+                                obs.ClosedCount += closedNow;
                                 LogMessage("Closed singleton handle of new client (PID " + pid + ")");
                             }
                             else if (!singletonWarned && (_launch.UtcNow - started).TotalSeconds >= 10)
@@ -477,11 +492,14 @@ namespace RbxMulti
                         {
                             if (newInstaller != 0)
                             {
+                                obs.InstallerHandOff = true;
+                                obs.LostExistingPid = lostPid;
                                 LogMessage("Existing Roblox client PID " + lostPid + " exited while Roblox updated (RobloxPlayerInstaller PID " + newInstaller + ")");
                                 result.Outcome = LaunchOutcome.RobloxUpdating;
                                 result.Message = "The Roblox update (RobloxPlayerInstaller PID " + newInstaller + ") closed the existing client (PID " + lostPid + "). " + UpdateStartedMessage(playerExe);
                                 return result;
                             }
+                            obs.LostExistingPid = lostPid;
                             LogMessage("Existing Roblox client PID " + lostPid + " exited while PID " + pid + " was launching");
                             result.Outcome = LaunchOutcome.MultiInstanceFailed;
                             result.Message = "An existing Roblox client (PID " + lostPid + ") closed while another account was launching. "
@@ -491,6 +509,7 @@ namespace RbxMulti
                         if (newInstaller != 0)
                         {
                             LogMessage("Roblox PID " + pid + " started an update (RobloxPlayerInstaller PID " + newInstaller + "); Roblox wants a different build than the selected player " + playerExe);
+                            obs.InstallerHandOff = true;
                             result.Outcome = LaunchOutcome.RobloxUpdating; result.Message = UpdateStartedMessage(playerExe); result.UpdateHandOff = true; return result;
                         }
                         if (StarterGone(starter, pid, current))
@@ -510,6 +529,9 @@ namespace RbxMulti
                                 LogMessage("Roblox PID " + pid + " handed off to PID " + handoff + "; tracking the new process");
                                 known.Add(pid);
                                 pid = handoff;
+                                obs.NewClientPid = pid;
+                                obs.SingletonClosed = false;
+                                obs.ClosedCount = 0;
                                 RobloxInstance followed = Adopt(pid, false, profileName, account.Username);
                                 if (followed != null) launched = followed;
                                 lock (_syncLock) { _accountPids[account.Id] = pid; }
@@ -561,6 +583,35 @@ namespace RbxMulti
                     if (starter != null) starter.Dispose();
                 }
             }
+        }
+
+        private string SafeDescribeBuild(string exe)
+        {
+            try
+            {
+                string d = _launch.DescribePlayerBuild(exe);
+                return string.IsNullOrEmpty(d) ? "unknown" : d;
+            }
+            catch (Exception)
+            {
+                return "unknown";
+            }
+        }
+
+        private void ReportObservation(LaunchObservation obs, AccountLaunchResult result)
+        {
+            Action<LaunchObservation> handler = Observed;
+            if (handler == null || obs == null || result == null) return;
+            try
+            {
+                obs.Outcome = result.Outcome;
+                if (!obs.SingletonClosed && obs.NewClientPid > 0 && (result.Outcome == LaunchOutcome.Ok || result.Outcome == LaunchOutcome.TimedOut || result.Outcome == LaunchOutcome.MultiInstanceFailed))
+                {
+                    try { obs.NamedObjectsSeen = _launch.ListNamedSyncObjects(obs.NewClientPid) ?? new List<string>(); } catch (Exception) { }
+                }
+                OnUi(() => handler(obs));
+            }
+            catch (Exception) { }   // health reporting must never affect a launch
         }
 
         private static bool StarterGone(Process starter, int pid, List<int> current)

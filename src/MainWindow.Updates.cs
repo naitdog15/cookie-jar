@@ -55,6 +55,52 @@ namespace RbxMulti
             });
         }
 
+        private void MaybeCheckForCookieJarFix(string buildKey, string level)
+        {
+            if (_exiting || _updateBusy || _robloxHealth == null) return;
+            string key = string.IsNullOrEmpty(buildKey) ? "unknown" : buildKey;
+            DateTime now = DateTime.UtcNow;
+            if (!_robloxHealth.ShouldCheckForAppUpdate(key, now)) return;
+            _robloxHealth.RecordAppUpdateCheck(key, now);
+            _updateBusy = true;
+            _checkUpdatesButton.IsEnabled = false;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                UpdateInfo update = null; string error = null;
+                try { update = UpdateService.Check(); } catch (Exception ex) { error = ex.Message; }
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _updateBusy = false;
+                        _checkUpdatesButton.IsEnabled = true;
+                        if (_exiting) return;
+                        if (error != null || update == null)
+                        {
+                            AppendLog("Automatic Cookie Jar update check failed: " + (error ?? "no data"));
+                            AppendHealthNote(level, "Cookie Jar could not check GitHub for a newer version (offline or not signed in with gh auth login); use Settings > Check for updates later.");
+                            return;
+                        }
+                        int cmp;
+                        try { cmp = UpdateService.CompareVersions(update.Version, AppVersion.Display); } catch (FormatException) { cmp = 0; }
+                        if (cmp > 0)
+                        {
+                            AppendLog("A newer Cookie Jar (" + update.Version + ") is available on GitHub main.");
+                            AppendHealthNote(level, "A newer Cookie Jar (" + update.Version + ") is available and may handle this Roblox change.");
+                            _updateCookieJarButton.Visibility = Visibility.Visible;
+                            _updateStatus.Text = "Update available: " + update.Version + ". Use Update Cookie Jar or Check for updates to review it.";
+                        }
+                        else
+                        {
+                            AppendLog("Automatic Cookie Jar update check: up to date (" + AppVersion.Display + ").");
+                            AppendHealthNote(level, "Cookie Jar is up to date (" + AppVersion.Display + "); no newer version is available yet.");
+                        }
+                    }));
+                }
+                catch (Exception) { }
+            });
+        }
+
         private bool ShowUpdateOffer(UpdateInfo update)
         {
             Window dialog = new Window { Title = "Cookie Jar update", Width = 600, Height = 560,
